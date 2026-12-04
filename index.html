@@ -173,7 +173,7 @@
     <link rel="license" href="./artwork-credits.txt" title="Artwork credits" />
 
     <link rel="stylesheet" href="./assets/legacy.css?v=20261109-emoji" />
-    <link rel="stylesheet" href="./assets/material.css?v=20261112-notifications" />
+    <link rel="stylesheet" href="./assets/material.css?v=20261204-repository" />
     <link rel="stylesheet" href="./assets/theme.css?v=20261104-task-fixes" />
   </head>
   <body>
@@ -273,6 +273,17 @@
           </section>
           <section class="contribution-section">
             <h2>For you to review</h2>
+            <label id="review-filter-label" hidden
+              >Review year
+              <select id="review-filter" aria-label="Review year" data-native>
+                <option value="">All years</option>
+                <option value="1">Year 1</option>
+                <option value="2">Year 2</option>
+                <option value="3">Year 3</option>
+                <option value="4">Year 4</option>
+              </select>
+            </label>
+            <p id="review-filter-empty" hidden>No matching submissions for this year.</p>
             <div id="review-list"></div>
           </section>
         </div>
@@ -405,6 +416,13 @@
           <div id="history-list"></div>
           <button id="history-more" class="text-button" hidden>Older records</button>
         </section>
+      </section>
+      <section id="dashboard" class="workspace-panel" hidden aria-labelledby="dashboard-title">
+        <a href="#activity" class="text-button">Back to account</a>
+        <h1 id="dashboard-title" tabindex="-1">Repository dashboard</h1>
+        <div id="dashboard-content">
+          <p>Dashboard data is available to signed-in administrators.</p>
+        </div>
       </section>
     </main>
     <dialog id="folder-picker" class="account-dialog">
@@ -777,12 +795,16 @@
       <p id="admin-drive-node" class="dialog-copy"></p>
       <div id="admin-drive-actions" class="task-form">
         <label
-          >Name / new-folder name<input id="admin-drive-name" maxlength="180" required
+          ><span id="admin-drive-name-label">Name</span
+          ><input id="admin-drive-name" maxlength="180" required
         /></label>
         <div class="admin-action-row">
           <button id="admin-drive-rename" class="tonal-button" type="button">Rename</button
           ><button id="admin-drive-create" class="tonal-button" type="button">
             Create folder here
+          </button>
+          <button id="admin-drive-archive" class="tonal-button" type="button">
+            Move to Archived
           </button>
         </div>
         <label>Person’s email<input id="admin-drive-email" type="email" /></label
@@ -818,10 +840,11 @@
     <script src="./assets/material.js?v=20261104-task-fixes"></script>
     <script src="./chat-ui.js?v=20261111-unread-1"></script>
     <script src="./motion.js?v=20261031-uniform"></script>
-    <script src="website-extras.js?v=20261112-treasury"></script>
-    <script src="./app.js?v=20261112-treasury"></script>
-    <script src="./controls.js?v=20261023b"></script>
-    <script src="./ui-components.js?v=20261031-uniform"></script>
+    <script src="dashboard-charts.js?v=20261204"></script>
+    <script src="website-extras.js?v=20261204-dashboard"></script>
+    <script src="./app.js?v=20261204-repository"></script>
+    <script src="./controls.js?v=20261204"></script>
+    <script src="./ui-components.js?v=20261204"></script>
     <script src="./site-header.js?v=20261031-uniform"></script>
   </body>
 </html>

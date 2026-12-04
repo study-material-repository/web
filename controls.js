@@ -44,6 +44,7 @@
   const icons = {
     rename: 'edit',
     create: 'create_new_folder',
+    archive: 'archive',
     grant: 'person_add',
     revoke: 'person_remove',
     permissions: 'info',

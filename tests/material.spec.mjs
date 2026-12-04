@@ -52,7 +52,7 @@ test('populated tasks can be expanded and searched',async({page})=>{
  await expect(page.locator('.task-row').filter({hasText:'Organise past papers'})).toBeVisible();
 });
 
-for(const name of ['Edit avatar','Repository dashboard']){
+for(const name of ['Edit avatar']){
  test(name+' opens and closes accessibly',async({page})=>{
   await page.goto('http://127.0.0.1:4188');await page.locator('[data-view=activity]').click();
   await page.getByRole('button',{name,exact:true}).click();
@@ -135,6 +135,28 @@ test('catalogue menus are compact icon rows and email entry does not throw',asyn
  expect(await page.locator('#login-email').evaluate(e=>e.closest('.school-input').querySelector(':scope > span:not(.m3e-text-field)').hidden)).toBe(true);
 });
 
+test('administrator filters reviews locally and saves academic year once',async({page})=>{
+ const writes=[];
+ await page.route('**/api',async route=>{
+  const {action,payload}=route.request().postDataJSON();
+  if(action==='set_community_year'){writes.push(payload.year);return route.fulfill({json:{ok:true,data:{academic_year:3}}});}
+  if(action==='community_review_queue')return route.fulfill({json:{ok:true,data:{is_admin:true,academic_year:2,mine:[],items:[
+    {id:'first',academic_year:1,title:'First paper',path:'First folder'}, {id:'fourth',academic_year:4,title:'Fourth paper',path:'Fourth folder'}
+  ]}}});
+  return route.fallback();
+ });
+ await page.goto('http://127.0.0.1:4188/#contribute');
+ const filter=page.getByLabel('Review year',{exact:true}), cards=page.locator('#review-list article:visible');
+ const selectYear=name=>filter.selectOption({label:name});
+ await expect(cards).toHaveCount(2);await expect(filter).toHaveValue('');
+ await selectYear('Year 4');await expect(cards).toHaveCount(1);await expect(cards).toHaveText(/Fourth paper/);
+ await selectYear('Year 2');await expect(page.locator('#review-filter-empty')).toBeVisible();
+ await selectYear('All years');await expect(cards).toHaveCount(2);
+ const save=page.getByRole('button',{name:'Save year'});
+ await save.click();expect(writes).toEqual([]);
+ await page.getByRole('button',{name:/^Your academic year:/}).click();await page.getByRole('listbox',{name:'Your academic year',exact:true}).getByRole('option',{name:'Year 3',exact:true}).click();await save.click();
+ await expect(save).toBeEnabled();await save.click();expect(writes).toEqual(['3']);
+});
 test('populated review queue opens the staged copy and records approval',async({page})=>{
  let approved=false;const calls=[];
  await page.route('**/api',async route=>{
@@ -210,7 +232,7 @@ test('treasury payment requires confirmation and retries the same request',async
  });
  await page.goto('http://127.0.0.1:4188/#activity');
  await page.getByRole('button',{name:'Repository dashboard',exact:true}).click();
- const dialog=page.locator('dialog.repository-dashboard');
+ const dialog=page.locator('#dashboard');
  await dialog.getByText('Pay from treasury',{exact:true}).first().click();
  await dialog.getByLabel('Member email or address').fill('test@example.com');
  await dialog.getByLabel('Coins',{exact:true}).fill('2.125');
@@ -220,7 +242,7 @@ test('treasury payment requires confirmation and retries the same request',async
  await dialog.getByRole('button',{name:'Confirm payment'}).click();
  await expect(dialog.getByRole('button',{name:'Retry payment'})).toBeVisible();
  await page.reload();
- await page.getByRole('button',{name:'Repository dashboard',exact:true}).click();
+ await expect(page.locator('#dashboard')).toBeVisible();
  await dialog.getByText('Pay from treasury',{exact:true}).first().click();
  await expect(dialog.getByLabel('Coins',{exact:true})).toHaveAttribute('readonly','');
  await dialog.getByRole('button',{name:'Retry payment'}).click();
@@ -231,17 +253,22 @@ test('treasury payment requires confirmation and retries the same request',async
 test('economy dashboard shows safe aggregate figures and snapshot charts',async({page})=>{
  await page.route('**/api',async route=>{
   if(route.request().postDataJSON().action!=='website_data')return route.fallback();
-  const economy={reserve_millis:10000,outside_millis:6000,mean_millis:3000,median_millis:3000,members:2,transactions_per_day:null,history:[
+  const economy={reserve_millis:10000,outside_millis:6000,mean_millis:3000,median_millis:3000,members:2,transactions_per_day:[{day:'2026-01-02',postings:4}],transactions_since:'2026-01-02T12:00:00Z',history:[
    {day:'2026-01-01',reserve_millis:9000,outside_millis:7000,mean_millis:3500,median_millis:3500,members:2},
    {day:'2026-01-02',reserve_millis:10000,outside_millis:6000,mean_millis:3000,median_millis:3000,members:2}]};
   return route.fulfill({json:{ok:true,data:{admin:{members:2,active_7_days:1,visits:3,messages:0,files:1,folders:1,new_files:0,users:[],days:[],economy},stats:{},recent:[],additions:[]}}});
  });
  await page.goto('http://127.0.0.1:4188/#activity');
  await page.getByRole('button',{name:'Repository dashboard',exact:true}).click();
- const dialog=page.locator('dialog.repository-dashboard');
+ const dialog=page.locator('#dashboard');
  await expect(dialog).toContainText('Coins in reserve');await expect(dialog).toContainText('10');
- await expect(dialog.getByRole('img',{name:/Reserve from 2026-01-01/})).toBeVisible();
- await expect(dialog).toContainText('Historical transactions per day are not yet available');
+ await expect(dialog.getByRole('img',{name:/Reserve and circulation, coins, 2026-01-01/})).toBeVisible();
+ await expect(dialog.getByRole('img',{name:/Daily transactions/})).toBeVisible();
+ await expect(page).toHaveURL(/#dashboard$/);
+ const reserve=dialog.locator('section').filter({has:page.getByRole('heading',{name:'Reserve and circulation'})});
+ await reserve.getByText('View daily values').click();
+ await expect(reserve.getByRole('row',{name:'2026-01-01 9 7'})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
  expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
  await page.screenshot({path:test.info().outputPath('economy-dashboard.png'),fullPage:true});
 });
@@ -253,7 +280,7 @@ test('a rejected treasury payment can be corrected',async({page})=>{
  });
  await page.goto('http://127.0.0.1:4188/#activity');
  await page.getByRole('button',{name:'Repository dashboard',exact:true}).click();
- const dialog=page.locator('dialog.repository-dashboard');await dialog.getByText('Pay from treasury',{exact:true}).first().click();
+ const dialog=page.locator('#dashboard');await dialog.getByText('Pay from treasury',{exact:true}).first().click();
  await dialog.getByLabel('Member email or address').fill('test@example.com');await dialog.getByLabel('Coins',{exact:true}).fill('999');await dialog.getByLabel('Reason',{exact:true}).fill('Correction');
  await dialog.getByRole('button',{name:'Review payment'}).click();await dialog.getByRole('button',{name:'Confirm payment'}).click();
  await expect(dialog.getByRole('status')).toContainText('does not have enough coins');
@@ -310,6 +337,12 @@ test('direct contribution starts with a file and can skip a destination',async({
  await page.goto('http://127.0.0.1:4188/#contribute');
  await page.getByRole('button',{name:'Submit material',exact:true}).click();
  const form=page.locator('#contribution-dialog');await expect(form).toBeVisible();
+ const methods=await form.locator('.submission-methods').boundingBox();
+ const drop=await form.locator('#choose-contribution-file').boundingBox();
+ const next=await form.locator('#contribution-next').boundingBox();
+ expect(drop.y-methods.y-methods.height).toBeGreaterThanOrEqual(12);
+ expect(next.y-drop.y-drop.height).toBeGreaterThanOrEqual(12);
+ await form.screenshot({path:test.info().outputPath('contribution-source.png')});
  await page.locator('#choose-contribution-file').evaluate(element=>{const transfer=new DataTransfer();transfer.items.add(new File(['example'],'Revision notes.pdf',{type:'application/pdf'}));element.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:transfer}));});
  await expect(page.locator('#upload-file-label')).toContainText('Revision notes.pdf');
  await page.locator('#contribution-file').setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('wrong')});

@@ -615,29 +615,20 @@ window.setupWebsiteExtras = function ({ state, callServer, requestAccess }) {
         '<span aria-hidden="true" class="material-symbols-outlined">library_books</span>',
       );
       document.querySelector('#admin-tools').append(manage);
-      const admin = document.createElement('dialog');
-      admin.className = 'repository-dashboard';
+      const admin = document.createElement('div');
+      admin.className = 'dashboard-layout';
       const launch = document.createElement('button');
       launch.className = 'tonal-button';
       launch.textContent = 'Repository dashboard';
-      launch.onclick = () => window.SMRMaterial.open(admin);
+      launch.onclick = () => {
+        location.hash = 'dashboard';
+      };
       launch.dataset.extra = '';
       launch.insertAdjacentHTML(
         'afterbegin',
         '<span aria-hidden="true" class="material-symbols-outlined">dashboard</span>',
       );
       document.querySelector('#admin-tools').append(launch);
-      const close = document.createElement('button');
-      close.className = 'icon-button';
-      close.setAttribute('aria-label', 'Close');
-      close.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">close</span>';
-      close.onclick = () => admin.close();
-      const title = document.createElement('h1');
-      title.textContent = 'Repository dashboard';
-      const header = document.createElement('div');
-      header.className = 'dialog-header';
-      header.append(title, close);
-      admin.append(header);
       const treasuryForm = document.createElement('form');
       const treasuryHeading = document.createElement('h2');
       treasuryHeading.textContent = 'Pay from treasury';
@@ -778,122 +769,12 @@ window.setupWebsiteExtras = function ({ state, callServer, requestAccess }) {
       const treasurySummary = document.createElement('summary');
       treasurySummary.textContent = 'Pay from treasury';
       treasurySection.append(treasurySummary, treasuryForm);
+      window.renderRepositoryDashboard(admin, data.admin);
       admin.append(treasurySection);
-      const p = document.createElement('p');
-      p.textContent = `${data.admin.members} members · ${data.admin.active_7_days} active in 7 days · ${data.admin.visits} visits · ${data.admin.messages} messages`;
-      const cards = document.createElement('dl');
-      cards.className = 'stats-grid';
-      for (const [label, val] of Object.entries({
-        Members: data.admin.members,
-        'Active this week': data.admin.active_7_days,
-        Visits: data.admin.visits,
-        'Chat messages': data.admin.messages,
-        'Catalogue files': data.admin.files,
-        Folders: data.admin.folders,
-        'Files added this week': data.admin.new_files,
-      })) {
-        const box = document.createElement('div'),
-          dt = document.createElement('dt'),
-          dd = document.createElement('dd');
-        dt.textContent = label;
-        dd.textContent = val ?? '—';
-        box.append(dt, dd);
-        cards.append(box);
-      }
-      admin.append(cards);
-      if (data.admin.economy) {
-        const economy = data.admin.economy;
-        const heading = document.createElement('h2');
-        heading.textContent = 'Coin economy';
-        const economyCards = document.createElement('dl');
-        economyCards.className = 'stats-grid';
-        const formatCoins = (value) =>
-          value == null
-            ? '—'
-            : new Intl.NumberFormat('en', { maximumFractionDigits: 3 }).format(value / 1000);
-        for (const [label, value] of [
-          ['Coins in reserve', formatCoins(economy.reserve_millis)],
-          ['Coins outside reserve', formatCoins(economy.outside_millis)],
-          ['Mean member balance', formatCoins(economy.mean_millis)],
-          ['Median member balance', formatCoins(economy.median_millis)],
-          ['Members with balances', economy.members],
-        ]) {
-          const box = document.createElement('div'),
-            dt = document.createElement('dt'),
-            dd = document.createElement('dd');
-          dt.textContent = label;
-          dd.textContent = value;
-          box.append(dt, dd);
-          economyCards.append(box);
-        }
-        admin.append(heading, economyCards);
-        const history = economy.history || [];
-        const detail = document.createElement('p');
-        detail.className = 'dialog-copy';
-        detail.textContent =
-          'Daily snapshots begin when this dashboard is viewed. Historical transactions per day are not yet available.';
-        admin.append(detail);
-        if (history.length > 1)
-          for (const [label, key] of [
-            ['Reserve', 'reserve_millis'],
-            ['Outside reserve', 'outside_millis'],
-            ['Mean balance', 'mean_millis'],
-            ['Median balance', 'median_millis'],
-            ['Members', 'members'],
-          ]) {
-            const points = history.filter((row) => Number.isFinite(row[key]));
-            if (points.length < 2) continue;
-            const wrap = document.createElement('section'),
-              caption = document.createElement('h3');
-            caption.textContent = label;
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('viewBox', '0 0 300 80');
-            svg.setAttribute('role', 'img');
-            svg.setAttribute(
-              'aria-label',
-              label + ' from ' + points[0].day + ' to ' + points[points.length - 1].day,
-            );
-            const values = points.map((row) => row[key]),
-              min = Math.min(...values),
-              range = Math.max(1, Math.max(...values) - min);
-            const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-            line.setAttribute(
-              'points',
-              points
-                .map(
-                  (row, i) =>
-                    (i * 300) / (points.length - 1) + ',' + (75 - ((row[key] - min) * 70) / range),
-                )
-                .join(' '),
-            );
-            line.setAttribute('fill', 'none');
-            line.setAttribute('stroke', 'currentColor');
-            line.setAttribute('stroke-width', '2');
-            svg.append(line);
-            const dates = document.createElement('p');
-            dates.className = 'dialog-copy';
-            dates.textContent = points[0].day + ' to ' + points[points.length - 1].day;
-            wrap.append(caption, svg, dates);
-            admin.append(wrap);
-          }
-      }
-      const chart = document.createElement('div');
-      chart.className = 'usage-chart';
-      chart.setAttribute('role', 'img');
-      chart.setAttribute('aria-label', 'Daily active users over the last 14 days');
-      const days = data.admin.days || [],
-        max = Math.max(1, ...days.map((x) => x.active));
-      for (const day of days) {
-        const bar = document.createElement('div');
-        bar.style.height = Math.max(2, (day.active / max) * 100) + '%';
-        bar.title = day.day + ': ' + day.active + ' active users';
-        chart.append(bar);
-      }
-      admin.append(chart);
-      const caption = document.createElement('p');
-      caption.className = 'dialog-copy';
-      caption.textContent = 'Daily active users · last 14 days. Tracking starts with this update.';
-      admin.append(caption);
+      const people = document.createElement('details');
+      const peopleTitle = document.createElement('summary');
+      peopleTitle.textContent = 'Recent member activity';
+      people.append(peopleTitle);
       const table = document.createElement('table');
       table.className = 'usage-table';
       const head = document.createElement('tr');
@@ -916,8 +797,9 @@ window.setupWebsiteExtras = function ({ state, callServer, requestAccess }) {
         }
         table.append(tr);
       }
-      admin.append(table);
-      summary.append(admin);
+      people.append(table);
+      admin.append(people);
+      document.getElementById('dashboard-content').replaceChildren(admin);
     }
     const expanded = new Set(
       [...lists.querySelectorAll('details[open]')].map((x) => x.dataset.list),
@@ -1194,6 +1076,8 @@ window.setupWebsiteExtras = function ({ state, callServer, requestAccess }) {
       token = state.token;
       data = null;
       loading = null;
+      document.getElementById('dashboard-content').textContent =
+        'Dashboard data is available to signed-in administrators.';
       document.querySelectorAll('#admin-tools [data-extra]').forEach((el) => el.remove());
       summary.replaceChildren();
       lists.replaceChildren();
@@ -1224,7 +1108,8 @@ window.setupWebsiteExtras = function ({ state, callServer, requestAccess }) {
       })
       .catch(() => {});
   }
-  document.addEventListener('smr-view', () => {
+  document.addEventListener('smr-view', ({ detail }) => {
+    if (detail.view === 'dashboard' && !data && state.token) void load();
     lists.hidden = document.querySelector('#top').hidden;
   });
   document.addEventListener('smr-identity', () => {

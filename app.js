@@ -108,7 +108,6 @@
           'submitCatalogueContribution',
           'reviewContribution',
           'manageContribution',
-          'setCommunityYear',
           'taskClaim',
           'fundCommunityTask',
           'voteCommunityTask',
@@ -613,15 +612,16 @@
       tree.querySelectorAll('.tree-node-folder').forEach((child) => {
         if (
           child.dataset.parentId === folder.dataset.nodeId &&
+          child.dataset.archived !== 'true' &&
           !state.collapsedNodeIds.has(child.dataset.nodeId)
         )
           setFolderOpen(child, true, false, false);
       });
     }
     if (open && explicit && snapshotNodeById(folder.dataset.nodeId)?.expand_descendants) {
-      folder
-        .querySelectorAll('.tree-node-folder')
-        .forEach((child) => setFolderOpen(child, true, false, false));
+      folder.querySelectorAll('.tree-node-folder').forEach((child) => {
+        if (!child.closest('[data-archived="true"]')) setFolderOpen(child, true, false, false);
+      });
     }
     if (save !== false) saveExpansionState();
   }
@@ -676,7 +676,8 @@
         !state.member?.is_admin ||
         !node ||
         node.external ||
-        (button.dataset.adminAction === 'create' && !isFolder);
+        (button.dataset.adminAction === 'create' && !isFolder) ||
+        (button.dataset.adminAction === 'archive' && (isFolder || !archiveUnitFor(node)));
     });
     updateDriveMenu(node);
     if (isFolder) {
@@ -1049,6 +1050,7 @@
     wrapper.dataset.nodeId = String(node.id);
     wrapper.dataset.depth = String(depth);
     wrapper.dataset.parentId = String(node.parent_id || '');
+    wrapper.dataset.archived = String(isFolder && node.name === 'Archived');
     wrapper.dataset.unit = String(
       isFolder && /\b(?:CSC|SCS|ICT)\s*\d{3}\b/i.test(String(node.name)),
     );
@@ -1246,11 +1248,20 @@
     stickyNavigation.className = 'catalogue-sticky-navigation';
     if (current) stickyNavigation.append(navigation);
     stickyNavigation.append(heading);
+    if (current && state.member?.is_admin && !current.external) {
+      const create = actionButton('New folder', () => openDriveAction(current, 'create'));
+      create.className = 'tonal-button';
+      stickyNavigation.append(create);
+    }
     tree.append(stickyNavigation);
     if (inUnit) {
       const expand = (nodes) =>
         nodes.forEach((node) => {
-          if (node.kind === 'folder' && !state.collapsedNodeIds.has(String(node.id)))
+          if (
+            node.kind === 'folder' &&
+            node.name !== 'Archived' &&
+            !state.collapsedNodeIds.has(String(node.id))
+          )
             state.expandedNodeIds.add(String(node.id));
           expand(node.children || []);
         });
@@ -1563,6 +1574,7 @@
   const directAdminActions = {
     rename: 'Rename',
     create: 'New folder',
+    archive: 'Archive material',
     grant: 'Share',
     revoke: 'Remove access',
     permissions: 'Who has access',
@@ -1578,22 +1590,52 @@
     button.onclick = () => {
       const node = snapshotNodeById(state.contextNodeId);
       if (!node || !state.member?.is_admin) return;
-      document.querySelector('#tree-menu-admin').click();
-      adminDriveDialog.querySelector('h2').textContent = title;
-      const name = document.querySelector('#admin-drive-name');
-      name.value = action === 'create' ? '' : node.name;
-      name.closest('label').hidden = !['rename', 'create'].includes(action);
-      document.querySelector('#admin-drive-email').closest('label').hidden = ![
-        'grant',
-        'revoke',
-      ].includes(action);
-      document.querySelector('#admin-drive-role').closest('label').hidden = action !== 'grant';
-      Object.keys(directAdminActions).forEach(
-        (key) => (document.querySelector('#admin-drive-' + key).hidden = key !== action),
-      );
-      if (action === 'permissions') adminDriveRun('permissions');
+      openDriveAction(node, action);
     };
   });
+  function archiveUnitFor(node) {
+    const path = [];
+    const seen = new Set();
+    let id = node.parent_id;
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const parent = snapshotNodeById(id);
+      if (!parent) return null;
+      path.unshift(parent);
+      id = parent.parent_id;
+    }
+    return /^Year\s+\d+$/i.test(String(path[1]?.name).trim()) &&
+      /^\d+\.\d+$/.test(String(path[2]?.name).trim())
+      ? path[3]
+      : null;
+  }
+  function openDriveAction(node, action) {
+    hideTreeMenu();
+    adminDriveDialog.dataset.nodeId = node.id;
+    document.querySelector('#admin-drive-node').textContent =
+      action === 'archive'
+        ? 'Move ' + node.name + ' to ' + archiveUnitFor(node).name + ' / Archived.'
+        : cataloguePathFor(node);
+    document.querySelector('#admin-drive-status').textContent = '';
+    const title = directAdminActions[action];
+    adminDriveDialog.querySelector('h2').textContent = title;
+    const name = document.querySelector('#admin-drive-name');
+    name.value = action === 'create' ? '' : node.name;
+    document.querySelector('#admin-drive-name-label').textContent =
+      action === 'create' ? 'New folder name' : 'Name';
+    name.closest('label').hidden = !['rename', 'create'].includes(action);
+    document.querySelector('#admin-drive-email').closest('label').hidden = ![
+      'grant',
+      'revoke',
+    ].includes(action);
+    document.querySelector('#admin-drive-role').closest('label').hidden = action !== 'grant';
+    Object.keys(directAdminActions).forEach(
+      (key) => (document.querySelector('#admin-drive-' + key).hidden = key !== action),
+    );
+    window.SMRMaterial.open(adminDriveDialog);
+    if (action === 'create' || action === 'rename') name.focus();
+    if (action === 'permissions') adminDriveRun('permissions');
+  }
   let driveClipboard = null,
     pasting = false;
   const copyName = actionButton('Copy name', async () => {
@@ -1752,6 +1794,13 @@
   async function adminDriveRun(action) {
     const id = adminDriveDialog.dataset.nodeId,
       status = document.querySelector('#admin-drive-status');
+    const button = document.querySelector(
+      '#admin-drive-' + (action === 'create_folder' ? 'create' : action),
+    );
+    if (button.disabled) return;
+    const nameInput = document.querySelector('#admin-drive-name');
+    if (['create_folder', 'rename'].includes(action) && !nameInput.reportValidity()) return;
+    button.disabled = true;
     busy(status);
     try {
       const name = document.querySelector('#admin-drive-name').value,
@@ -1759,6 +1808,35 @@
         role = document.querySelector('#admin-drive-role').value,
         source = document.querySelector('#admin-drive-source').value;
       const result = await callServer('adminDriveAction', action, id, name, email, role, source);
+      if (action === 'create_folder' || action === 'archive') {
+        const folderId = result.archive_id || result.created_id;
+        const folderName = result.archive_id ? 'Archived' : result.name;
+        const parentId = result.unit_id || id;
+        if (!snapshotNodeById(folderId))
+          state.snapshot.nodes = [
+            ...state.snapshot.nodes,
+            {
+              id: folderId,
+              parent_id: parentId,
+              name: folderName,
+              kind: 'folder',
+              access: {},
+              announcements: [],
+            },
+          ];
+        if (result.archive_id) {
+          state.snapshot.nodes = state.snapshot.nodes.map((node) =>
+            String(node.id) === String(id) ? { ...node, parent_id: folderId } : node,
+          );
+          state.collapsedNodeIds.add(String(folderId));
+          state.expandedNodeIds.delete(String(folderId));
+          saveExpansionState();
+        }
+        renderCatalogue();
+        window.SMRMaterial.close(adminDriveDialog);
+        showToast(result.archive_id ? 'Moved to Archived.' : 'Folder ready: ' + folderName);
+        return;
+      }
       status.textContent =
         action === 'permissions'
           ? result.people.map((p) => p.email + ' · ' + p.role).join('\n') ||
@@ -1769,10 +1847,13 @@
       await loadCatalogue();
     } catch (error) {
       status.textContent = error.message;
+    } finally {
+      button.disabled = false;
     }
   }
   document.querySelector('#admin-drive-rename').onclick = () => adminDriveRun('rename');
   document.querySelector('#admin-drive-create').onclick = () => adminDriveRun('create_folder');
+  document.querySelector('#admin-drive-archive').onclick = () => adminDriveRun('archive');
   document.querySelector('#admin-drive-copy').style.display = 'none';
   document.querySelector('#admin-drive-shortcut').style.display = 'none';
   document.querySelector('#admin-drive-grant').onclick = () => adminDriveRun('grant');
@@ -2764,7 +2845,7 @@
   let navigationVersion = 0;
   async function showView(view) {
     if (view === 'tasks') view = 'contribute';
-    if (!['top', 'contribute', 'chat', 'activity'].includes(view)) view = 'top';
+    if (!['top', 'contribute', 'chat', 'activity', 'dashboard'].includes(view)) view = 'top';
     const version = ++navigationVersion,
       token = state.token;
     if (renderedViews.get(view) !== token) {
@@ -2782,14 +2863,15 @@
       }
     }
     if (version !== navigationVersion) return;
-    for (const id of ['top', 'contribute', 'lending', 'chat', 'activity'])
+    for (const id of ['top', 'contribute', 'lending', 'chat', 'activity', 'dashboard'])
       document.getElementById(id).hidden = id !== view;
     document.getElementById('tasks').hidden = view !== 'contribute';
     document.querySelectorAll('[data-view]').forEach((button) => {
       if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    search.closest('label').style.visibility = '';
+    search.closest('label').style.visibility = view === 'dashboard' ? 'hidden' : '';
+    if (view === 'dashboard') document.getElementById('dashboard-title').focus();
     document.dispatchEvent(new CustomEvent('smr-view', { detail: { view } }));
     if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
   }
@@ -3090,11 +3172,33 @@
     }
   };
   let reviewGeneration = 0;
+  let savedReviewYear = null;
+  let reviewAccount = '';
+  const reviewFilter = document.querySelector('#review-filter');
+  const reviewFilterLabel = document.querySelector('#review-filter-label');
+  function filterReviewCards() {
+    const cards = [...document.querySelectorAll('#review-list .review-card')];
+    for (const card of cards)
+      card.hidden =
+        !reviewFilterLabel.hidden &&
+        !!reviewFilter.value &&
+        card.dataset.year !== reviewFilter.value;
+    document.querySelector('#review-filter-empty').hidden =
+      !cards.length || cards.some((card) => !card.hidden);
+  }
+  reviewFilter.onchange = filterReviewCards;
   async function loadReviews() {
     const generation = ++reviewGeneration;
     const status = document.querySelector('#review-status');
     const list = document.querySelector('#review-list');
     const mine = document.querySelector('#submission-list');
+    if (reviewAccount !== state.token) {
+      reviewAccount = state.token;
+      savedReviewYear = null;
+      reviewFilter.value = '';
+    }
+    reviewFilterLabel.hidden = true;
+    document.querySelector('#review-filter-empty').hidden = true;
     list.replaceChildren();
     mine.replaceChildren();
     if (!state.token) {
@@ -3108,8 +3212,9 @@
       list.replaceChildren();
       mine.replaceChildren();
       document.querySelector('#year-form').hidden = false;
-      if (data.academic_year)
-        document.querySelector('#review-year').value = String(data.academic_year);
+      savedReviewYear = String(data.academic_year || '');
+      document.querySelector('#review-year').value = savedReviewYear;
+      reviewFilterLabel.hidden = !data.is_admin;
       status.textContent = data.is_admin
         ? 'Administrator review · one approval publishes.'
         : data.academic_year
@@ -3167,6 +3272,9 @@
             ),
           );
         card.classList.add('review-card');
+        card.dataset.year = String(
+          item.academic_year ?? item.path?.match(/\bYear\s*([1-4])\b/i)?.[1] ?? '',
+        );
         card.append(
           title,
           detail,
@@ -3216,6 +3324,7 @@
         if (actions.childNodes.length) card.append(actions);
         list.append(card);
       });
+      filterReviewCards();
       data.mine.forEach((item) => {
         const row = document.createElement('article');
         row.className = 'submission-row';
@@ -3362,15 +3471,28 @@
   document.querySelector('#year-form').onsubmit = async (event) => {
     event.preventDefault();
     const button = event.target.querySelector('button[type=submit]');
+    const select = document.querySelector('#review-year');
+    const year = select.value;
+    const token = state.token;
+    if (savedReviewYear === year && reviewAccount === token) {
+      showToast('Year ' + year + ' is already saved.');
+      return;
+    }
     button.disabled = true;
+    select.disabled = true;
     try {
-      await callServer('setCommunityYear', document.querySelector('#review-year').value);
-      invalidateViews();
-      await loadReviews();
+      await callServer('setCommunityYear', year);
+      if (token !== state.token) return;
+      savedReviewYear = year;
+      if (state.member) state.member.academic_year = Number(year);
+      viewCache.delete(token + ':communityReviewQueue:[]');
+      showToast('Year ' + year + ' saved.');
+      if (reviewFilterLabel.hidden) void loadReviews();
     } catch (error) {
       showToast(error.message);
     } finally {
       button.disabled = false;
+      select.disabled = false;
     }
   };
 

@@ -136,7 +136,7 @@
       .querySelectorAll('dialog button[id^="close-"],dialog button[aria-label^="Close"]')
       .forEach(DialogControl.enhance);
     document.querySelectorAll('[role="menu"] button').forEach(MenuControl.enhance);
-    document.querySelectorAll('select').forEach((select) => {
+    document.querySelectorAll('select:not([data-native])').forEach((select) => {
       if (selectControls.has(select)) selectControls.get(select).refresh();
       else new SelectControl(select);
     });
