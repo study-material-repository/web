@@ -77,8 +77,7 @@ window.setupSmrChat = function ({ state, callServer, showToast, openAccount }) {
   const drafts = new Map(),
     snapshots = new Map();
   let replyTo = null,
-    editing = null,
-    preloading = false;
+    editing = null;
   const chatNavigation = document.querySelector('[data-view="chat"]');
   const unreadBadge = document.createElement('span');
   unreadBadge.className = 'm3e-badge chat-unread-badge';
@@ -140,30 +139,6 @@ window.setupSmrChat = function ({ state, callServer, showToast, openAccount }) {
       );
       replyBanner.append(iconButton('close', 'Cancel', () => reply(null)));
       $('message-body').focus();
-    }
-  }
-  async function preload(data, token) {
-    if (preloading) return;
-    preloading = true;
-    try {
-      for (const [kind, items] of [
-        ['space', data.spaces],
-        ['dm', data.contacts],
-      ])
-        for (const item of items.slice(0, 20)) {
-          if (token !== state.token) return;
-          const key = kind + ':' + item.id;
-          if (snapshots.has(key)) continue;
-          try {
-            const value = await callServer('chatHub', {
-              [kind === 'space' ? 'space_id' : 'peer']: item.id,
-              mark_read: false,
-            });
-            if (token === state.token) snapshots.set(key, value);
-          } catch {}
-        }
-    } finally {
-      preloading = false;
     }
   }
   const draftKey = (value) => (value ? value.kind + ':' + value.id : '');
@@ -298,7 +273,6 @@ window.setupSmrChat = function ({ state, callServer, showToast, openAccount }) {
       if (unreadEpoch === unreadGeneration)
         showUnread(data, markRead && data.messages?.length ? selected : null);
       render(data);
-      void preload(data, token);
     } catch (error) {
       if (epoch === generation) $('chat-error').textContent = error.message;
     } finally {
@@ -682,11 +656,14 @@ window.setupSmrChat = function ({ state, callServer, showToast, openAccount }) {
     event.preventDefault();
     if (inFlight || !selected) return;
     inFlight = true;
+    generation++;
     const submit = compose.querySelector('button'),
       body = $('message-body').value;
     submit.disabled = true;
     submit.classList.add('is-loading');
     const target = { ...selected };
+    const senderToken = state.token;
+    const stillHere = () => senderToken === state.token && draftKey(selected) === draftKey(target);
     let optimistic;
     if (!editing) {
       optimistic = document.createElement('article');
@@ -716,18 +693,25 @@ window.setupSmrChat = function ({ state, callServer, showToast, openAccount }) {
           message_id: retryId,
           reply_to: replyTo?.id || null,
         });
-      retryId = null;
-      reply(null);
-      drafts.delete(draftKey(target));
-      if ($('message-body').value === body) $('message-body').value = '';
-      await load();
-    } catch (error) {
-      showToast(error.message);
-    } finally {
-      if (optimistic?.isConnected) {
-        optimistic.remove();
-        if (retryId && !$('message-body').value) $('message-body').value = body;
+      if (stillHere()) {
+        retryId = null;
+        reply(null);
+        drafts.delete(draftKey(target));
+        if (!optimistic && $('message-body').value === body) $('message-body').value = '';
+        if (optimistic) {
+          optimistic.classList.remove('pending-message');
+          optimistic.querySelector('small').textContent = 'Sent';
+        }
+        void load();
       }
+    } catch (error) {
+      optimistic?.remove();
+      if (stillHere()) {
+        if (!$('message-body').value) $('message-body').value = body;
+        else if ($('message-body').value !== body) retryId = null;
+        showToast(error.message);
+      }
+    } finally {
       inFlight = false;
       submit.disabled = false;
       submit.classList.remove('is-loading');

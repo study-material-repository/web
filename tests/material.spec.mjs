@@ -72,6 +72,44 @@ test('message appears before the send request finishes',async({page})=>{
  try {await expect(page.locator('.pending-message')).toContainText('Optimistic send check');await expect(page.locator('#message-body')).toHaveValue('');await expect(page.locator('#page-progress')).toBeHidden();}finally{release();}
 });
 
+test('navigation switches before review data arrives',async({page})=>{
+ let release;
+ const pending=new Promise(resolve=>release=resolve);
+ await page.route('**/api',async route=>{
+   if(route.request().postDataJSON().action!=='community_review_queue')return route.fallback();
+   await pending;
+   return route.fallback();
+ });
+ await page.goto('http://127.0.0.1:4188');
+ try {
+   await page.locator('[data-view=contribute]').click();
+   await expect(page.locator('#contribute')).toBeVisible();
+   await page.locator('[data-view=top]').click();
+   await expect(page.locator('#top')).toBeVisible();
+ } finally { release(); }
+ await expect(page.locator('#contribute')).toBeHidden();
+});
+
+test('confirmed send releases the composer while the thread refreshes',async({page})=>{
+ await page.goto('http://127.0.0.1:4188/#chat');
+ await page.locator('#message-body').fill('First message');
+ let ack=false, release;
+ const pending=new Promise(resolve=>release=resolve);
+ await page.route('**/api',async route=>{
+   const {action}=route.request().postDataJSON();
+   if(action==='chat_send'){ack=true;return route.fulfill({json:{ok:true,data:{sent:true}}});}
+   if(ack && action==='chat_hub')await pending;
+   return route.fallback();
+ });
+ try {
+   await page.locator('#message-compose').evaluate(form=>form.requestSubmit());
+   await expect(page.locator('.chat-bubble').filter({hasText:'First message'})).toContainText('Sent');
+   await expect(page.locator('#message-compose button[type=submit]')).toBeEnabled();
+   await page.locator('#message-body').fill('Next draft');
+ } finally {release();}
+ await expect(page.locator('#message-body')).toHaveValue('Next draft');
+});
+
 test('admin task controls and advanced reward filters remain usable',async({page})=>{
  await page.goto('http://127.0.0.1:4188/#contribute');
  await page.getByRole('button',{name:'Create task',exact:true}).click();

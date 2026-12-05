@@ -77,28 +77,15 @@
     const token = state.token;
     if (!token || warmingToken === token) return;
     warmingToken = token;
-    // Two background reads at a time, rather than a burst of Apps Script jobs.
-    await Promise.allSettled([
-      callServer('memberRequestHistory', 0),
-      callServer('communityProfile'),
-      extras.load(),
-    ]);
-    await Promise.allSettled([
-      callServer('communityTasks'),
-      callServer('communityReviewQueue'),
-      chatUi.load(),
-    ]);
-    let cursor = 0;
-    try {
-      // Warm older history too, but bound work for unusually large accounts.
-      for (let page = 0; page < 20 && state.token === token; page++) {
-        const result = await callServer('memberRequestHistory', cursor);
-        if (result.next_cursor == null || result.next_cursor <= cursor) break;
-        cursor = result.next_cursor;
-      }
-    } catch {
-      /* A failed prefetch can be retried without interrupting sign-in. */
+    // Refresh only the visible workspace. Other pages load on navigation.
+    const reads = [extras.load()];
+    if (!document.getElementById('activity').hidden) {
+      reads.push(callServer('memberRequestHistory', 0), callServer('communityProfile'));
     }
+    if (!document.getElementById('contribute').hidden) {
+      reads.push(callServer('communityTasks'), callServer('communityReviewQueue'));
+    }
+    await Promise.allSettled(reads);
   }
   async function callServer(name, ...args) {
     if (!cachedReads.has(name)) {
@@ -2848,21 +2835,6 @@
     if (!['top', 'contribute', 'chat', 'activity', 'dashboard'].includes(view)) view = 'top';
     const version = ++navigationVersion,
       token = state.token;
-    if (renderedViews.get(view) !== token) {
-      window.SMRProgress?.start();
-      try {
-        if (view === 'contribute') await Promise.all([loadReviews(), loadCommunityTasks()]);
-        if (view === 'activity') {
-          historyCursor = 0;
-          await Promise.all([loadHistory(), loadCommunityProfile()]);
-        }
-        if (view === 'chat') await chatUi.load();
-        if (token === state.token) renderedViews.set(view, token);
-      } finally {
-        window.SMRProgress?.end();
-      }
-    }
-    if (version !== navigationVersion) return;
     for (const id of ['top', 'contribute', 'lending', 'chat', 'activity', 'dashboard'])
       document.getElementById(id).hidden = id !== view;
     document.getElementById('tasks').hidden = view !== 'contribute';
@@ -2874,6 +2846,20 @@
     if (view === 'dashboard') document.getElementById('dashboard-title').focus();
     document.dispatchEvent(new CustomEvent('smr-view', { detail: { view } }));
     if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+    if (renderedViews.get(view) !== token) {
+      window.SMRProgress?.start();
+      try {
+        if (view === 'contribute') await Promise.all([loadReviews(), loadCommunityTasks()]);
+        if (view === 'activity') {
+          historyCursor = 0;
+          await Promise.all([loadHistory(), loadCommunityProfile()]);
+        }
+        if (view === 'chat') await chatUi.load();
+        if (version === navigationVersion && token === state.token) renderedViews.set(view, token);
+      } finally {
+        window.SMRProgress?.end();
+      }
+    }
   }
   async function changeTaskStatus(task, status) {
     if (
